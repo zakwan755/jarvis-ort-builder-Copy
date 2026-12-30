@@ -31,7 +31,6 @@ $inputFiles = @(
   '.github/scripts/fetch-parakeet-model.mjs',
   '.github/scripts/build-windows-ort.sh',
   '.github/scripts/resolve-windows-ort-runtime.ps1',
-  '.github/scripts/smoke-parakeet-windows.ps1',
   '.github/scripts/package-windows-ort-runtime.ps1',
   '.github/workflows/build-ort-runtime.yml'
 )
