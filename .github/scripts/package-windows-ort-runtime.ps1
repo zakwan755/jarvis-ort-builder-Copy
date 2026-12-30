@@ -51,19 +51,35 @@ if ($machine -ne 0x8664) { throw ('ONNX Runtime DLL architecture is not x64 (PE 
 $manifest = @{}
 foreach ($line in Get-Content -LiteralPath $manifestPath) {
   $parts = $line -split '=', 2
-  if ($parts.Count -eq 2) { $manifest[$parts[0]] = $parts[1] }
+  if ($parts.Count -ne 2 -or -not $parts[0]) { throw "Runtime manifest contains an invalid entry: '$line'" }
+  if ($manifest.ContainsKey($parts[0])) { throw "Runtime manifest contains a duplicate field: $($parts[0])" }
+  $manifest[$parts[0]] = $parts[1]
 }
-foreach ($pair in @{
+$expectedManifest = @{
   runtime_tag = $env:ORT_RUNTIME_TAG
   onnxruntime_commit = $env:ORT_EXPECTED_COMMIT
   runtime_input_hash = $env:ORT_RUNTIME_INPUT_HASH
   toolchain_id = $env:ORT_TOOLCHAIN_ID
+  cmake_generator = 'Visual Studio 17 2022'
   onnxruntime_USE_AVX = 'ON'
   onnxruntime_USE_AVX2 = 'OFF'
   onnxruntime_USE_AVX512 = 'OFF'
   onnxruntime_BUILD_SHARED_LIB = 'ON'
-}) {
-  if ($manifest[$pair.Key] -ne $pair.Value) { throw "Runtime manifest mismatch for $($pair.Key): expected '$($pair.Value)', found '$($manifest[$pair.Key])'" }
+  operator_config_sha256 = $null
+  encoder_model_sha256 = $null
+  decoder_model_sha256 = $null
+  onnxruntime_dll_sha256 = $null
+  onnxruntime_lib_sha256 = $null
+}
+$missingManifestFields = @($expectedManifest.Keys | Where-Object { -not $manifest.ContainsKey($_) -or [string]::IsNullOrWhiteSpace([string]$manifest[$_]) })
+if ($missingManifestFields.Count -gt 0) {
+  throw "Runtime manifest is missing required field(s): $($missingManifestFields -join ', ')"
+}
+foreach ($key in $expectedManifest.Keys) {
+  $expectedValue = $expectedManifest[$key]
+  if ($null -ne $expectedValue -and $manifest[$key] -ne $expectedValue) {
+    throw "Runtime manifest mismatch for $key`: expected '$expectedValue', found '$($manifest[$key])'"
+  }
 }
 
 $actualDllHash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -75,7 +91,7 @@ if ($actualConfigHash -ne $manifest['operator_config_sha256']) { throw 'Operator
 foreach ($pair in @{
   encoder_model_sha256 = 'encoder-model.int8.onnx'
   decoder_model_sha256 = 'decoder_joint-model.int8.onnx'
-}) {
+}.GetEnumerator()) {
   $modelPath = Join-Path $env:VOICE_MODEL_DIR_WINDOWS $pair.Value
   if ((Get-FileHash -LiteralPath $modelPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest[$pair.Key]) {
     throw "Parakeet model SHA-256 does not match build manifest: $($pair.Value)"
