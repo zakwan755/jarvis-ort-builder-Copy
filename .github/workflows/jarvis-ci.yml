@@ -1,0 +1,287 @@
+name: Jarvis private CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: private-source/showcase/tauri
+    steps:
+      - name: Check out public builder
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check out private Jarvis source
+        uses: actions/checkout@v7
+        with:
+          repository: zakwan755/Jarvis-custom
+          ref: main
+          token: ${{ secrets.JARVIS_READ_TOKEN }}
+          path: private-source
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install sidecar dependencies
+        working-directory: private-source/showcase/tauri/sidecar
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if npm ci >"$log" 2>&1; then :; else status=$?; echo "Install sidecar dependencies failed (exit $status)"; exit "$status"; fi
+
+      - name: Test sidecar
+        working-directory: private-source/showcase/tauri/sidecar
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if npm test >"$log" 2>&1; then :; else status=$?; echo "Test sidecar failed (exit $status)"; exit "$status"; fi
+
+      - name: Check workflow inline Node scripts
+        if: runner.os == 'Linux'
+        working-directory: private-source
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if node .github/scripts/check-inline-node.mjs >"$log" 2>&1; then :; else status=$?; echo "Check workflow inline Node scripts failed (exit $status)"; exit "$status"; fi
+
+      - name: Test updater versioning and release-feed generation
+        if: runner.os == 'Linux'
+        working-directory: private-source
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if node .github/scripts/test-updater-release.mjs >"$log" 2>&1; then :; else status=$?; echo "Test updater versioning and release-feed generation failed (exit $status)"; exit "$status"; fi
+
+      - name: Install Tauri system dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if sudo apt-get update >"$log" 2>&1 && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev xvfb dbus-x11 xdotool >>"$log" 2>&1; then :; else status=$?; echo "Install Tauri system dependencies failed (exit $status)"; exit "$status"; fi
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Fetch and verify pinned Parakeet models
+        if: runner.os == 'Windows'
+        working-directory: private-source
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            $modelDir = Join-Path $env:RUNNER_TEMP 'jarvis-parakeet'
+            & node .github/scripts/fetch-parakeet-model.mjs $modelDir *> $log
+            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+            "VOICE_MODEL_DIR=$modelDir" >> $env:GITHUB_ENV
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Fetch and verify pinned Parakeet models failed (exit $status)"
+            exit $status
+          }
+
+      - name: Resolve pinned Windows ORT runtime
+        if: runner.os == 'Windows'
+        working-directory: private-source
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            & ./.github/scripts/resolve-windows-ort-runtime.ps1 *> $log
+            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Resolve pinned Windows ORT runtime failed (exit $status)"
+            exit $status
+          }
+
+      - name: Download and verify pinned public Windows ORT runtime
+        if: runner.os == 'Windows'
+        working-directory: private-source
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            & ./.github/scripts/download-windows-ort-runtime.ps1 -RuntimeTag $env:ORT_RUNTIME_TAG *> $log
+            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Download and verify pinned public Windows ORT runtime failed (exit $status)"
+            exit $status
+          }
+
+      - name: Build
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if ./build.sh dev >"$log" 2>&1; then :; else status=$?; echo "Build failed (exit $status)"; exit "$status"; fi
+
+      - name: Test macOS voice helper
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          voice="src-tauri/binaries/jarvis-voice-$(rustc -vV | sed -n 's/^host: //p')"
+          if { "$voice" --test-gain && "$voice" --test-wake && "$voice" --test-snap && "$voice" --test-clicks && "$voice" --test-chord && "$voice" --test-mics && "$voice" --test-livemic; } >"$log" 2>&1; then :; else status=$?; echo "Test macOS voice helper failed (exit $status)"; exit "$status"; fi
+
+      - name: Test macOS hands helper
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if src-tauri/binaries/jarvis-hands-"$(rustc -vV | sed -n 's/^host: //p')" --self-test >"$log" 2>&1; then :; else status=$?; echo "Test macOS hands helper failed (exit $status)"; exit "$status"; fi
+
+      - name: Test app shell
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if cargo test --locked --manifest-path src-tauri/Cargo.toml >"$log" 2>&1; then :; else status=$?; echo "Test app shell failed (exit $status)"; exit "$status"; fi
+
+      - name: Test Linux voice helper
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if cargo test --release --locked --manifest-path src-tauri/voice-win/Cargo.toml >"$log" 2>&1; then :; else status=$?; echo "Test Linux voice helper failed (exit $status)"; exit "$status"; fi
+
+      - name: Test Windows voice helper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            Copy-Item $env:JARVIS_ORT_DLL src-tauri/voice-win/target/x86_64-pc-windows-msvc/release/deps/onnxruntime.dll -Force
+            cargo test --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target x86_64-pc-windows-msvc *> $log
+            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Test Windows voice helper failed (exit $status)"
+            exit $status
+          }
+
+      - name: Smoke test Windows voice helper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            $voice = 'src-tauri/binaries/jarvis-voice-x86_64-pc-windows-msvc.exe'
+            $perms = & $voice --perms 2>> $log
+            if ($LASTEXITCODE -ne 0 -or $perms -notmatch '"type"\s*:\s*"perms"') { throw 'failed' }
+            $devices = & $voice --devices 2>> $log
+            if ($LASTEXITCODE -ne 0 -or $devices -notmatch '"type"\s*:\s*"devices"') { throw 'failed' }
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Smoke test Windows voice helper failed (exit $status)"
+            exit $status
+          }
+
+      - name: Smoke test Parakeet encoder and decoder with built ONNX Runtime
+        if: runner.os == 'Windows'
+        working-directory: private-source
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            & ./.github/scripts/smoke-parakeet-windows.ps1 -VoiceHelper showcase/tauri/src-tauri/binaries/jarvis-voice-x86_64-pc-windows-msvc.exe -ModelDirectory $env:VOICE_MODEL_DIR *> $log
+            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Smoke test Parakeet encoder and decoder with built ONNX Runtime failed (exit $status)"
+            exit $status
+          }
+
+      - name: Test hands helper logic
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if cargo test --locked --manifest-path src-tauri/hands-win/Cargo.toml >"$log" 2>&1; then :; else status=$?; echo "Test hands helper logic failed (exit $status)"; exit "$status"; fi
+
+      - name: Test Windows hands helper
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if cargo test --release --locked --manifest-path src-tauri/hands-win/Cargo.toml --target x86_64-pc-windows-msvc >"$log" 2>&1 && src-tauri/binaries/jarvis-hands-x86_64-pc-windows-msvc.exe --self-test >>"$log" 2>&1; then :; else status=$?; echo "Test Windows hands helper failed (exit $status)"; exit "$status"; fi
+
+      - name: Smoke test Windows hands helper
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          if src-tauri/binaries/jarvis-hands-x86_64-pc-windows-msvc.exe --smoke >"$log" 2>&1; then :; else status=$?; echo "Smoke test Windows hands helper failed (exit $status)"; exit "$status"; fi
+
+      - name: Smoke test Linux app
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/jarvis-ci-step.log"
+          cat > "$RUNNER_TEMP/smoke.sh" <<'SH'
+          set -u
+          export JARVIS_DATA_DIR="$RUNNER_TEMP/jarvis-data" JARVIS_TRACE=1
+          mkdir -p "$JARVIS_DATA_DIR"
+          echo '{"onboarded":true,"setupVersion":2,"voice":false}' > "$JARVIS_DATA_DIR/sidekick.json"
+          src-tauri/target/debug/jarvis > "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          started=false
+          for _ in $(seq 60); do
+            sleep 1
+            kill -0 $pid 2>/dev/null || break
+            if grep -qs ' start ' "$JARVIS_DATA_DIR"/Jarvis/Data/logs/*.log; then started=true; break; fi
+          done
+          shaped=false
+          if $started; then
+            for i in $(seq 60); do
+              grep -q 'hit rects: \[(' "$RUNNER_TEMP/app.log" && break
+              if [ $(( (i - 1) % 15 )) = 0 ]; then src-tauri/target/debug/jarvis --summon >/dev/null 2>&1; fi
+              sleep 1
+            done
+            grep -q 'hit rects: \[(' "$RUNNER_TEMP/app.log" && shaped=true
+          fi
+          alive=false; kill -0 $pid 2>/dev/null && alive=true
+          kill $pid 2>/dev/null
+          { $started && $alive && $shaped; }
+          SH
+          if dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' bash "$RUNNER_TEMP/smoke.sh" >"$log" 2>&1; then :; else status=$?; echo "Smoke test Linux app failed (exit $status)"; exit "$status"; fi
+
+      - name: Smoke test Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
+          try {
+            $data = Join-Path $env:RUNNER_TEMP 'jarvis-data'
+            $env:JARVIS_DATA_DIR = $data
+            $p = Start-Process -FilePath src-tauri/target/debug/jarvis.exe -PassThru
+            $logs = Join-Path $data 'Jarvis/Data/logs'
+            $started = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              if ($p.HasExited) { break }
+              if (Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue | Select-String -Pattern ' start ' -Quiet) { $started = $true; break }
+            }
+            $alive = -not $p.HasExited
+            if ($alive) { taskkill /PID $p.Id /T /F *> $log }
+            if (-not ($started -and $alive)) { throw 'failed' }
+          } catch {
+            $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            Write-Output "Smoke test Windows app failed (exit $status)"
+            exit $status
+          }
