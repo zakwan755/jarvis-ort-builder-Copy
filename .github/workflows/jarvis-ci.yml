@@ -132,6 +132,8 @@ jobs:
 
       - name: Build
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           log="$RUNNER_TEMP/jarvis-ci-step.log"
           if ./build.sh dev >"$log" 2>&1; then :; else
