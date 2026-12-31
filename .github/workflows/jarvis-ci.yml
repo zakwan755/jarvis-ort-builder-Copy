@@ -134,7 +134,21 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/jarvis-ci-step.log"
-          if ./build.sh dev >"$log" 2>&1; then :; else status=$?; echo "Build failed (exit $status)"; exit "$status"; fi
+          if ./build.sh dev >"$log" 2>&1; then :; else
+            status=$?
+            diagnostics="$(grep -Ei '^[[:space:]]*(error(\[[^]]+\])?:|fatal([[:space:]]+error)?:|npm (ERR!|error)|Caused by:|✘[[:space:]]+\[ERROR\])' "$log" | head -n 5 | sed -E \
+              -e 's/([[:alnum:]_.-]*(token|password|secret|authorization|credential|api[_-]?key)[[:alnum:]_.-]*[[:space:]]*[:=]).*/\1[REDACTED]/Ig' \
+              -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/= -]+/\1[REDACTED]/Ig' \
+              -e 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+)/[REDACTED]/Ig' \
+              -e 's#(https?://)[^/@:[:space:]]+:[^/@[:space:]]+@#\1[REDACTED]@#Ig' | cut -c1-300 || true)"
+            echo "Build failed (exit $status)"
+            if [ -n "$diagnostics" ]; then
+              printf '%s\n' "$diagnostics"
+            else
+              echo "No recognized error markers were found."
+            fi
+            exit "$status"
+          fi
 
       - name: Test macOS voice helper
         if: runner.os == 'macOS'
