@@ -29,6 +29,38 @@ python -m pip install --disable-pip-version-check --no-warn-script-location -r .
 python "$ORT_SOURCE/tools/python/create_reduced_build_config.py" "$MODEL_DIR" "$ORT_CONFIG"
 test -s "$ORT_CONFIG"
 
+# Runtime graph optimization fuses quantized MatMul nodes into this contrib op;
+# it may not occur in the source ONNX graphs used by the config generator.
+# No reduced type support is enabled, so both int8 and uint8 CPU registrations
+# remain available when this op is included.
+python - "$ORT_CONFIG" <<'PY'
+import sys
+from pathlib import Path
+
+config = Path(sys.argv[1])
+lines = config.read_text(encoding="utf-8").splitlines()
+for index, line in enumerate(lines):
+    fields = line.split(";")
+    if len(fields) >= 3 and fields[0] == "com.microsoft" and fields[1] == "1":
+        operators = fields[2].split(",")
+        if "MatMulIntegerToFloat" not in operators:
+            fields[2] = ",".join([*operators, "MatMulIntegerToFloat"])
+            lines[index] = ";".join(fields)
+        break
+else:
+    lines.append("com.microsoft;1;MatMulIntegerToFloat")
+
+config.write_text("\n".join(lines) + "\n", encoding="utf-8")
+if not any(
+    len(fields := line.split(";")) >= 3
+    and fields[0] == "com.microsoft"
+    and fields[1] == "1"
+    and "MatMulIntegerToFloat" in fields[2].split(",")
+    for line in lines
+):
+    raise SystemExit("required com.microsoft MatMulIntegerToFloat opset 1 entry is missing")
+PY
+
 ORT_COMMIT=$(git -C "$ORT_SOURCE" rev-parse HEAD)
 if [[ -n "${ORT_EXPECTED_COMMIT:-}" ]] && [[ "$ORT_COMMIT" != "$ORT_EXPECTED_COMMIT" ]]; then
   echo "Expected ONNX Runtime commit $ORT_EXPECTED_COMMIT, found $ORT_COMMIT" >&2

@@ -49,6 +49,22 @@ python "$ORT_SOURCE/tools/ci_build/build.py" \
     onnxruntime_USE_AVX2=OFF \
     onnxruntime_USE_AVX512=OFF
 
+stage "Verify reduced CPU contrib registration keeps int8 and uint8 MatMulIntegerToFloat kernels"
+REGISTRATION_OK=false
+while IFS= read -r registration_file; do
+  if grep -Fq 'kCpuExecutionProvider, kMSDomain, 1, int8_t, MatMulIntegerToFloat' "$registration_file" && \
+     grep -Fq 'kCpuExecutionProvider, kMSDomain, 1, uint8_t, MatMulIntegerToFloat' "$registration_file"; then
+    echo "Verified both MatMulIntegerToFloat CPU type registrations in $registration_file"
+    REGISTRATION_OK=true
+    break
+  fi
+done < <(find "$ORT_BUILD_ROOT" -type f -name 'cpu_contrib_kernels.cc' -print)
+if [[ "$REGISTRATION_OK" != true ]]; then
+  echo "Reduced ONNX Runtime CPU contrib registration is missing an int8 or uint8 MatMulIntegerToFloat kernel" >&2
+  find "$ORT_BUILD_ROOT" -type f -name 'cpu_contrib_kernels.cc' -print >&2 || true
+  exit 1
+fi
+
 stage "Locate and verify generated Windows shared-library outputs under $ORT_BUILD_ROOT"
 ORT_DLL=''
 ORT_LIB=''
