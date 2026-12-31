@@ -222,8 +222,14 @@ jobs:
             & ./.github/scripts/smoke-parakeet-windows.ps1 -VoiceHelper showcase/tauri/src-tauri/binaries/jarvis-voice-x86_64-pc-windows-msvc.exe -ModelDirectory $env:VOICE_MODEL_DIR *> $log
             if ($LASTEXITCODE -ne 0) { throw 'failed' }
           } catch {
+            $message = $_.Exception.Message
             $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
+            $message = $message -replace '(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|ya29\.[A-Za-z0-9_-]+)\b', '[REDACTED]'
+            $message = $message -replace '(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+', 'Bearer [REDACTED]'
+            $message = $message -replace '(?i)(\b(?:authorization|token|access[_-]?token|refresh[_-]?token|api[_-]?key|password|passwd|secret|client[_-]?secret|aws[_-]?secret[_-]?access[_-]?key)\b\s*[:=]\s*)("[^"]*"|''[^'']*''|[^\s,;&]+)', '$1[REDACTED]'
+            if ($message.Length -gt 1500) { $message = $message.Substring(0, 1500) }
             Write-Output "Smoke test Parakeet encoder and decoder with built ONNX Runtime failed (exit $status)"
+            Write-Output $message
             exit $status
           }
 
