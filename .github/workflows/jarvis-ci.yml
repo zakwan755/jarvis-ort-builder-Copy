@@ -104,7 +104,7 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
           try {
             & ./.github/scripts/resolve-windows-ort-runtime.ps1 *> $log
-            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+            if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'failed' }
           } catch {
             $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
             Write-Output "Resolve pinned Windows ORT runtime failed (exit $status)"
@@ -119,7 +119,7 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'jarvis-ci-step.log'
           try {
             & ./.github/scripts/download-windows-ort-runtime.ps1 -RuntimeTag $env:ORT_RUNTIME_TAG *> $log
-            if ($LASTEXITCODE -ne 0) { throw 'failed' }
+            if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'failed' }
           } catch {
             $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
             Write-Output "Download and verify pinned public Windows ORT runtime failed (exit $status)"
