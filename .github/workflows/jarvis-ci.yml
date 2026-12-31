@@ -138,7 +138,7 @@ jobs:
           log="$RUNNER_TEMP/jarvis-ci-step.log"
           if ./build.sh dev >"$log" 2>&1; then :; else
             status=$?
-            diagnostics="$(grep -Ei '^[[:space:]]*(error(\[[^]]+\])?:|fatal([[:space:]]+error)?:|npm (ERR!|error)|Caused by:|✘[[:space:]]+\[ERROR\])' "$log" | head -n 5 | sed -E \
+            diagnostics="$(grep -Ei '^[[:space:]]*(cp:|error(\[[^]]+\])?:|fatal([[:space:]]+error)?:|npm (ERR!|error)|Caused by:|✘[[:space:]]+\[ERROR\])' "$log" | head -n 5 | sed -E \
               -e 's/([[:alnum:]_.-]*(token|password|secret|authorization|credential|api[_-]?key)[[:alnum:]_.-]*[[:space:]]*[:=]).*/\1[REDACTED]/Ig' \
               -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~+\/= -]+/\1[REDACTED]/Ig' \
               -e 's/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]+)/[REDACTED]/Ig' \
