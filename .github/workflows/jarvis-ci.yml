@@ -122,7 +122,11 @@ jobs:
             if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'failed' }
           } catch {
             $status = if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }
-            Write-Output "Download and verify pinned public Windows ORT runtime failed (exit $status)"
+            $detail = $_.Exception.Message
+            $detail = $detail -replace '(?i)(\b[\w-]*(?:token|password|secret|authorization)\b\s*[:=]\s*)(?:"[^"]*"|''[^'']*''|bearer\s+\S+|[^\s,;]+)', '${1}[REDACTED]'
+            $detail = $detail -replace '(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})\b', '[REDACTED]'
+            if ($detail.Length -gt 400) { $detail = $detail.Substring(0, 400) }
+            Write-Output "Download and verify pinned public Windows ORT runtime failed (exit $status): $detail"
             exit $status
           }
 
