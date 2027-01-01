@@ -39,26 +39,28 @@ from pathlib import Path
 
 config = Path(sys.argv[1])
 lines = config.read_text(encoding="utf-8").splitlines()
+required_ops = ("MatMulIntegerToFloat", "DynamicQuantizeMatMul")
 for index, line in enumerate(lines):
     fields = line.split(";")
     if len(fields) >= 3 and fields[0] == "com.microsoft" and fields[1] == "1":
         operators = fields[2].split(",")
-        if "MatMulIntegerToFloat" not in operators:
-            fields[2] = ",".join([*operators, "MatMulIntegerToFloat"])
+        missing = [operator for operator in required_ops if operator not in operators]
+        if missing:
+            fields[2] = ",".join([*operators, *missing])
             lines[index] = ";".join(fields)
         break
 else:
-    lines.append("com.microsoft;1;MatMulIntegerToFloat")
+    lines.append("com.microsoft;1;" + ",".join(required_ops))
 
 config.write_text("\n".join(lines) + "\n", encoding="utf-8")
 if not any(
     len(fields := line.split(";")) >= 3
     and fields[0] == "com.microsoft"
     and fields[1] == "1"
-    and "MatMulIntegerToFloat" in fields[2].split(",")
+    and all(operator in fields[2].split(",") for operator in required_ops)
     for line in lines
 ):
-    raise SystemExit("required com.microsoft MatMulIntegerToFloat opset 1 entry is missing")
+    raise SystemExit("required com.microsoft opset 1 Parakeet operators are missing")
 PY
 
 ORT_COMMIT=$(git -C "$ORT_SOURCE" rev-parse HEAD)
